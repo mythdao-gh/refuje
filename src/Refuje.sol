@@ -1,11 +1,19 @@
 pragma solidity ^0.8.37;
 import {IERC20} from "openzeppelin-contracts/contracts/token/ERC20/IERC20.sol";
-contract Refuje {
+import {Initializable} from "openzeppelin-contracts-upgradeable/contracts/proxy/utils/Initializable.sol";
+import {OwnableUpgradeable} from "openzeppelin-contracts-upgradeable/contracts/proxy/access/OwnableUpgradeable.sol";
+contract Refuje is Initializable, OwnableUpgradeable{
     mapping(uint256 => uint256) keyBalances;
     mapping(address => mapping(uint256 => uint256)) keyErc20Balances;
     mapping(uint248 => uint256) nullifiers;
     mapping(uint248 => uint256) pubKeys;
     error NeedBalance(uint256);
+    function initialize(address owner) initializer{
+        __Ownable_init(owner);
+    }
+    function upgrade(address newStoreImplementation, bytes calldata data) external onlyOwner{
+        ERC1967Utils.upgradeToAndCall(newStoreImplementation, data);
+    }
     function registerPubKey(bytes32 key) external {
         uint256 nullifier = uint256(key);
         pubKeys[uint248(nullifier >> 8)] |= 1 << (nullifier & 255);
