@@ -11,6 +11,17 @@ import {
   toBeHex,
 } from "ethers";
 import { REFUJE_BYTECODE } from "./refujeArtifact";
+import {
+  buildCreateSafeCalldata,
+  buildSafeSetupInitializer,
+  canonicalSafeAddresses,
+  predictRefujeProxyAddress,
+  predictSafeAddress,
+  refujeProxyFactory,
+  safeAddressesFromSearch,
+  saltFromText,
+  type SafeAddresses,
+} from "./deploy";
 import "./style.css";
 
 const REFUJE_ABI = [
@@ -23,6 +34,12 @@ const REFUJE_ABI = [
 
 const ERC20_ABI = [
   "function approve(address spender, uint256 amount) returns (bool)",
+] as const;
+
+const REFUJE_IMPL_ABI = [] as const;
+const CREATE_PROXY_ABI = [
+  "function createProxyWithNonce(address _singleton, bytes initializer, uint256 saltNonce) returns (address proxy)",
+  "function proxyCreationCode() view returns (bytes)",
 ] as const;
 
 type Eip1193Provider = {
@@ -88,6 +105,18 @@ function readProvider(): BrowserProvider | JsonRpcProvider {
   const rpc = rpcInput.value.trim();
   if (!rpc) throw new Error("Connect a wallet or enter a read RPC URL.");
   return new JsonRpcProvider(rpc);
+}
+
+let chainIdCache: number | undefined;
+let chainIdCachedAt = 0;
+async function currentChainId(): Promise<number> {
+  if (chainIdCache !== undefined && Date.now() - chainIdCachedAt < 5 * 60_000) return chainIdCache;
+  const provider = browserProvider ?? (rpcInput.value.trim() ? new JsonRpcProvider(rpcInput.value.trim()) : undefined);
+  if (!provider) throw new Error("Connect a wallet or enter a read RPC URL to resolve the chain.");
+  const network = await provider.getNetwork();
+  chainIdCache = Number(network.chainId);
+  chainIdCachedAt = Date.now();
+  return chainIdCache;
 }
 
 function contract(withSigner = false): Contract {
@@ -240,25 +269,181 @@ async function refreshInstance() {
 async function deployRefuje() {
   try {
     const deployer = requireWallet();
-    if (!window.confirm("Deploy a new Refuje instance from the connected account?")) return;
+    const owner = $<HTMLInputElement>("deploy-owner").value.trim();
+    if (!/^0x[0-9a-fA-F]{40}$/.test(owner)) throw new Error("Enter a valid owner address (wallet or Safe).");
+    if (owner.toLowerCase() === "0x" + "0".repeat(40)) throw new Error("The zero address cannot own anything.");
+    const saltText = $<HTMLInputElement>("deploy-salt").value;
+    const salt = saltFromText(saltText);
+    if (!window.confirm(`Deploy RefujeProxy with owner ${owner}?`)) return;
     setStatus("Deploying Refuje: waiting for wallet…");
-    const factory = new ContractFactory(REFUJE_ABI, REFUJE_BYTECODE, deployer);
-    const deployed = await factory.deploy();
+    // Two deployments, mirroring script/Deploy.s.sol: the implementation, then the
+    // salted RefujeProxy(implementation, owner) whose address is predictable.
+    const implFactory = new ContractFactory(REFUJE_IMPL_ABI, REFUJE_BYTECODE, deployer);
+    const deployed = await implFactory.deploy();
     const deployment = deployed.deploymentTransaction();
     if (!deployment) throw new Error("The wallet did not return a deployment transaction.");
-    addLog("Refuje deployment submitted", deployment.hash);
-    setStatus("Deployment submitted; waiting for confirmation…");
+    addLog("Refuje implementation submitted", deployment.hash);
+    setStatus("Implementation submitted; waiting for confirmation…");
     await deployed.waitForDeployment();
-    const address = await deployed.getAddress();
+    const implementation = await deployed.getAddress();
+
+    const proxyFactory = refujeProxyFactory(deployer);
+    const proxy = await proxyFactory.deploy(implementation, owner, { salt });
+    const proxyTx = proxy.deploymentTransaction();
+    if (!proxyTx) throw new Error("The wallet did not return a proxy deployment transaction.");
+    addLog("RefujeProxy deployment submitted", proxyTx.hash);
+    setStatus("Proxy submitted; waiting for confirmation…");
+    await proxy.waitForDeployment();
+    const address = await proxy.getAddress();
+
     instanceAddressInput.value = address;
     localStorage.setItem("refuje.address", address);
-    addLog(`Refuje deployed at ${address}`, deployment.hash);
-    setStatus(`Refuje deployed at ${address}.`, "success");
+    addLog(`RefujeProxy deployed at ${address} (owner ${owner})`, proxyTx.hash);
+    setStatus(`Refuje deployed at ${address}, owned by ${owner}.`, "success");
     await refreshInstance();
   } catch (error) {
     const message = errorMessage(error);
     addLog(`Refuje deployment failed: ${message}`);
     setStatus(message, "error");
+  }
+}
+
+// ── Owner identity & Safe creation (T-2.3) ──────────────────────────────────────
+
+async function requireSafeAddresses(): Promise<SafeAddresses> {
+  const chainId = await currentChainId();
+  const resolved = safeAddressesFromSearch(window.location.search, chainId);
+  if (!resolved) {
+    throw new Error(
+      `Chain ${chainId} has no canonical Safe v1.4.1 deployment. Deploy a SafeProxyFactory locally and pass ?safefactory=0x…&safesingleton=0x…&safefallback=0x…`,
+    );
+  }
+  return resolved;
+}
+
+function parseSafeOwners(value: string): string[] {
+  const parts = value.split(/[\s,]+/).filter(Boolean);
+  if (parts.length === 0) throw new Error("Enter at least one Safe owner address.");
+  const normalized = parts.map((part) => getAddress(part));
+  return [...new Set(normalized.map((a) => a.toLowerCase()))].map((a) => getAddress(a));
+}
+
+async function previewSafeAddress(): Promise<string> {
+  const addresses = await requireSafeAddresses();
+  const signer = requireWallet();
+  const owners = parseSafeOwners($<HTMLInputElement>("safe-owners").value);
+  const threshold = Number($<HTMLInputElement>("safe-threshold").value);
+  if (!Number.isSafeInteger(threshold) || threshold < 1 || threshold > owners.length) {
+    throw new Error(`Threshold must be between 1 and the number of owners (${owners.length}).`);
+  }
+  const saltNonce = BigInt($<HTMLInputElement>("safe-salt-nonce").value || "0");
+  const initializer = buildSafeSetupInitializer(owners, threshold, addresses.fallbackHandler);
+  const factory = new Contract(addresses.proxyFactory, CREATE_PROXY_ABI, signer);
+  const proxyCreationCode: string = await factory.proxyCreationCode();
+  return predictSafeAddress(addresses.proxyFactory, addresses.singleton, proxyCreationCode, initializer, saltNonce);
+}
+
+async function createSafe(): Promise<void> {
+  const addresses = await requireSafeAddresses();
+  const signer = requireWallet();
+  const owners = parseSafeOwners($<HTMLInputElement>("safe-owners").value);
+  const threshold = Number($<HTMLInputElement>("safe-threshold").value);
+  if (!Number.isSafeInteger(threshold) || threshold < 1 || threshold > owners.length) {
+    throw new Error(`Threshold must be between 1 and the number of owners (${owners.length}).`);
+  }
+  const saltNonce = BigInt($<HTMLInputElement>("safe-salt-nonce").value || "0");
+  const initializer = buildSafeSetupInitializer(owners, threshold, addresses.fallbackHandler);
+  const calldata = buildCreateSafeCalldata(addresses.singleton, initializer, saltNonce);
+  const factory = new Contract(addresses.proxyFactory, CREATE_PROXY_ABI, signer);
+  setStatus("Creating Safe: waiting for wallet…");
+  const tx = await factory.createProxyWithNonce(addresses.singleton, initializer, saltNonce);
+  addLog("Safe creation submitted", tx.hash);
+  setStatus("Safe creation submitted; waiting for confirmation…");
+  await tx.wait();
+  // ProxyCreation event or CREATE2 math both give the address.
+  const predicted = predictSafeAddress(
+    addresses.proxyFactory,
+    addresses.singleton,
+    await new Contract(addresses.proxyFactory, CREATE_PROXY_ABI, signer).proxyCreationCode(),
+    initializer,
+    saltNonce,
+  );
+  $<HTMLInputElement>("deploy-owner").value = predicted;
+  $("safe-predicted").textContent = `Safe deployed at ${predicted} — set as owner.`;
+  setStatus(`Safe created at ${predicted} and set as the deployment owner.`, "success");
+}
+
+let ownerClassifyToken = 0;
+async function classifyDeployOwner(): Promise<void> {
+  const token = ++ownerClassifyToken;
+  const output = $("deploy-owner-status");
+  const value = $<HTMLInputElement>("deploy-owner").value.trim();
+  if (!value) {
+    output.textContent = "";
+    return;
+  }
+  if (!/^0x[0-9a-fA-F]{40}$/.test(value)) {
+    output.textContent = "Not a valid address.";
+    return;
+  }
+  const provider = readProvider();
+  if (!provider) {
+    output.textContent = "Connect to a network to verify this owner address.";
+    return;
+  }
+  try {
+    const code = await provider.getCode(value);
+    if (token !== ownerClassifyToken) return;
+    if (code === "0x") {
+      output.textContent = "EOA — signs with a private key.";
+      return;
+    }
+    const probe = new Contract(value, ["function getOwners() view returns (address[])", "function getThreshold() view returns (uint256)"], provider);
+    const owners: string[] = await probe.getOwners();
+    const threshold: bigint = await probe.getThreshold();
+    if (token !== ownerClassifyToken) return;
+    output.textContent = `Safe — ${owners.length} owner${owners.length === 1 ? "" : "s"}, threshold ${threshold}. Ownership actions run through its signers.`;
+  } catch {
+    if (token !== ownerClassifyToken) return;
+    output.textContent = "Contract — not a Safe; make sure it can act as an owner.";
+  }
+}
+
+function wireDeployPanel(): void {
+  $("deploy-owner").addEventListener("input", () => void classifyDeployOwner());
+  const previewOutput = $("safe-predicted");
+  let previewToken = 0;
+  const preview = async () => {
+    const token = ++previewToken;
+    const owners = $<HTMLInputElement>("safe-owners").value.trim();
+    if (!owners) {
+      previewOutput.textContent = "";
+      return;
+    }
+    try {
+      const predicted = await previewSafeAddress();
+      if (token === previewToken) previewOutput.textContent = `Predicted Safe address: ${predicted}`;
+    } catch (error) {
+      if (token === previewToken) previewOutput.textContent = errorMessage(error);
+    }
+  };
+  for (const id of ["safe-owners", "safe-threshold", "safe-salt-nonce"]) {
+    $(`#${id}`).addEventListener("input", () => void preview());
+  }
+  $("create-safe").addEventListener("click", () => {
+    void createSafe().catch((error) => {
+      const message = errorMessage(error);
+      previewOutput.textContent = message;
+      setStatus(message, "error");
+    });
+  });
+  const ownerInput = $<HTMLInputElement>("deploy-owner");
+  if (!ownerInput.value) {
+    const connected = [...wallets.values()][0]?.provider;
+    if (connected) void connected.request({ method: "eth_accounts" }).then((value: unknown) => {
+      const accounts = value as string[];
+      if (accounts[0] && !ownerInput.value) ownerInput.value = accounts[0];
+    }).catch(() => undefined);
   }
 }
 
@@ -327,6 +512,7 @@ walletSelect.addEventListener("change", () => {
 });
 connectButton.addEventListener("click", () => void connectWallet());
 $("deploy-refuje").addEventListener("click", () => void deployRefuje());
+wireDeployPanel();
 $("refresh-instance").addEventListener("click", () => void refreshInstance());
 $("register-key").addEventListener("click", () => void runTransaction("Register public key", () => {
   const key = bytes32($<HTMLInputElement>("eth-key").value);

@@ -53,7 +53,24 @@
           </div>
           <span class="pill">Wallet broadcast</span>
         </div>
-        <p class="muted">Deploy the compiled Refuje bytecode from the connected account. There are no constructor arguments. The new address will become the active instance.</p>
+        <p class="muted">Deploys Refuje behind a proxy with an explicit owner. The owner can be your wallet or a Safe — ownership should outlive the deploy key. The new proxy address becomes the active instance.</p>
+        <label for="deploy-owner">Owner</label>
+        <input id="deploy-owner" type="text" spellcheck="false" placeholder="0x…" />
+        <div id="deploy-owner-status" class="status" role="status"></div>
+        <details id="create-safe-box">
+          <summary>Or create a new Safe to own this deployment</summary>
+          <label for="safe-owners">Safe owners (comma-separated addresses)</label>
+          <input id="safe-owners" type="text" spellcheck="false" placeholder="0x…, 0x…" />
+          <label for="safe-threshold">Threshold</label>
+          <input id="safe-threshold" type="number" min="1" step="1" value="1" />
+          <label for="safe-salt-nonce">Salt nonce</label>
+          <input id="safe-salt-nonce" type="number" min="0" step="1" value="0" />
+          <div id="safe-predicted" class="status" role="status"></div>
+          <button id="create-safe" class="secondary" type="button">Create Safe</button>
+          <p class="muted">Deploys a Safe (v1.4.1 canonical singletons) through SafeProxyFactory and sets it as the owner. Private chains and Anvil need a locally-deployed factory via ?safefactory=0x…&safesingleton=0x…&safefallback=0x…</p>
+        </details>
+        <label for="deploy-salt">Salt (deterministic proxy address)</label>
+        <input id="deploy-salt" type="text" value="refuje" spellcheck="false" />
         <button id="deploy-refuje" type="button">Deploy Refuje instance</button>
       </section>
 
