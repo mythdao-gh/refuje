@@ -2,7 +2,7 @@
   "name": "@gkgo/refuje",
   "type": "module",
   "scripts": {
-    "test": "forge build && node --experimental-strip-types --test-concurrency=1 --test test/index.test.ts test/deploy-panel.test.mjs",
+    "test": "forge build && node --experimental-strip-types --test-concurrency=1 --test test/index.test.ts test/deploy-panel.test.mjs test/railgun-deploy.test.mjs",
     "test:forge": "forge test",
     "test:halmos": "uvx --from halmos halmos --function testSymbolic --contract RefujeSymbolicTest",
     "test:mutants": "bash test/mutants/run.sh",
@@ -14,7 +14,8 @@
   "dependencies": {
     "@safe-global/safe-deployments": "^1.37.65",
     "es-module-lexer": "^3.0.4",
-    "ethers": "^6.17.0"
+    "ethers": "^6.17.0",
+    "viem": "^2.57.5"
   },
   "devDependencies": {
     "typescript": "^7.0.2",

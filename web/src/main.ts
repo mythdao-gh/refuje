@@ -9,8 +9,9 @@ import {
   parseEther,
   parseUnits,
   toBeHex,
+  type Signer,
 } from "ethers";
-import { REFUJE_BYTECODE } from "./refujeArtifact";
+import { REFUJE_IMPL_BYTECODE } from "./refujeArtifact";
 import {
   buildCreateSafeCalldata,
   buildSafeSetupInitializer,
@@ -19,9 +20,9 @@ import {
   predictSafeAddress,
   refujeProxyFactory,
   safeAddressesFromSearch,
-  saltFromText,
   type SafeAddresses,
 } from "./deploy";
+import { deployViaRailgun, isPrivacySupported } from "./railgun";
 import "./style.css";
 
 const REFUJE_ABI = [
@@ -79,7 +80,7 @@ let browserProvider: BrowserProvider | undefined;
 let signer: Awaited<ReturnType<BrowserProvider["getSigner"]>> | undefined;
 let account: string | undefined;
 
-function setStatus(message: string, kind: "normal" | "success" | "error" = "normal") {
+function setStatus(message: string, kind: "normal" | "success" | "error" | "info" = "normal") {
   instanceStatus.textContent = message;
   instanceStatus.className = `status${kind === "normal" ? "" : ` ${kind}`}`;
 }
@@ -268,44 +269,80 @@ async function refreshInstance() {
 
 async function deployRefuje() {
   try {
-    const deployer = requireWallet();
     const owner = $<HTMLInputElement>("deploy-owner").value.trim();
     if (!/^0x[0-9a-fA-F]{40}$/.test(owner)) throw new Error("Enter a valid owner address (wallet or Safe).");
     if (owner.toLowerCase() === "0x" + "0".repeat(40)) throw new Error("The zero address cannot own anything.");
-    const saltText = $<HTMLInputElement>("deploy-salt").value;
-    const salt = saltFromText(saltText);
-    if (!window.confirm(`Deploy RefujeProxy with owner ${owner}?`)) return;
+    const railgunMode = $<HTMLSelectElement>("deploy-execution-mode")?.value === "railgun";
+    if (!window.confirm(railgunMode
+      ? `Deploy RefujeProxy privately (ephemeral deployer) with owner ${owner}?`
+      : `Deploy RefujeProxy with owner ${owner}?`)) {
+      return;
+    }
+    if (railgunMode) {
+      await deployRefujePrivately(owner);
+      return;
+    }
+    const deployer = requireWallet();
     setStatus("Deploying Refuje: waiting for wallet…");
-    // Two deployments, mirroring script/Deploy.s.sol: the implementation, then the
-    // salted RefujeProxy(implementation, owner) whose address is predictable.
-    const implFactory = new ContractFactory(REFUJE_IMPL_ABI, REFUJE_BYTECODE, deployer);
-    const deployed = await implFactory.deploy();
-    const deployment = deployed.deploymentTransaction();
-    if (!deployment) throw new Error("The wallet did not return a deployment transaction.");
-    addLog("Refuje implementation submitted", deployment.hash);
-    setStatus("Implementation submitted; waiting for confirmation…");
-    await deployed.waitForDeployment();
-    const implementation = await deployed.getAddress();
-
-    const proxyFactory = refujeProxyFactory(deployer);
-    const proxy = await proxyFactory.deploy(implementation, owner, { salt });
-    const proxyTx = proxy.deploymentTransaction();
-    if (!proxyTx) throw new Error("The wallet did not return a proxy deployment transaction.");
-    addLog("RefujeProxy deployment submitted", proxyTx.hash);
-    setStatus("Proxy submitted; waiting for confirmation…");
-    await proxy.waitForDeployment();
-    const address = await proxy.getAddress();
-
-    instanceAddressInput.value = address;
-    localStorage.setItem("refuje.address", address);
-    addLog(`RefujeProxy deployed at ${address} (owner ${owner})`, proxyTx.hash);
-    setStatus(`Refuje deployed at ${address}, owned by ${owner}.`, "success");
+    await deployRefujeWith(deployer, owner);
     await refreshInstance();
   } catch (error) {
     const message = errorMessage(error);
     addLog(`Refuje deployment failed: ${message}`);
     setStatus(message, "error");
   }
+}
+
+/** The two-step deployment (implementation, then RefujeProxy) from any signer.
+ *  Plain CREATE for both — EOAs cannot run CREATE2, so salted deploys stay
+ *  script-only (the earlier salt override was silently dropped by ethers). */
+async function deployRefujeWith(activeSigner: Signer, owner: string) {
+  const implFactory = new ContractFactory(REFUJE_IMPL_ABI, REFUJE_IMPL_BYTECODE, activeSigner);
+  const deployed = await implFactory.deploy();
+  const deployment = deployed.deploymentTransaction();
+  if (!deployment) throw new Error("The wallet did not return a deployment transaction.");
+  addLog("Refuje implementation submitted", deployment.hash);
+  setStatus("Implementation submitted; waiting for confirmation…");
+  await deployed.waitForDeployment();
+  const implementation = await deployed.getAddress();
+
+  const proxyFactory = refujeProxyFactory(activeSigner);
+  const proxy = await proxyFactory.deploy(implementation, owner);
+  const proxyTx = proxy.deploymentTransaction();
+  if (!proxyTx) throw new Error("The wallet did not return a proxy deployment transaction.");
+  addLog("RefujeProxy deployment submitted", proxyTx.hash);
+  setStatus("Proxy submitted; waiting for confirmation…");
+  await proxy.waitForDeployment();
+  const address = await proxy.getAddress();
+
+  instanceAddressInput.value = address;
+  localStorage.setItem("refuje.address", address);
+  addLog(`RefujeProxy deployed at ${address} (owner ${owner})`, proxyTx.hash);
+  setStatus(`Refuje deployed at ${address}, owned by ${owner}.`, "success");
+}
+
+/** RAILGUN mode: fund an ephemeral deployer from the shielded balance, deploy from it, sweep. */
+async function deployRefujePrivately(owner: string) {
+  if (!selectedWallet?.provider || !account) {
+    throw new Error("Connect a wallet first — it signs the RAILGUN derivation (one gasless signature).");
+  }
+  const chainId = await currentChainId();
+  const rpcUrl = rpcInput.value.trim();
+  if (!rpcUrl) {
+    throw new Error("Private deployment needs a read RPC URL — the ephemeral deployer broadcasts through it.");
+  }
+  await deployViaRailgun({
+    chainId,
+    rpcUrl,
+    provider: selectedWallet.provider,
+    account,
+    deploy: (ephemeralSigner, deployer) =>
+      deployRefujeWith(ephemeralSigner, owner),
+    onStatus: (message) => setStatus(`RAILGUN: ${message}`, "info"),
+    onStage: (stage, phase) => setStatus(`RAILGUN ${stage}: ${phase}`, "info"),
+  });
+  await refreshInstance();
+  setStatus("Private deployment complete — the deploying wallet never touched the chain.", "success");
 }
 
 // ── Owner identity & Safe creation (T-2.3) ──────────────────────────────────────
@@ -428,7 +465,7 @@ function wireDeployPanel(): void {
     }
   };
   for (const id of ["safe-owners", "safe-threshold", "safe-salt-nonce"]) {
-    $(`#${id}`).addEventListener("input", () => void preview());
+    $(id).addEventListener("input", () => void preview());
   }
   $("create-safe").addEventListener("click", () => {
     void createSafe().catch((error) => {

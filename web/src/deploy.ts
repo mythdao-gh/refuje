@@ -4,7 +4,7 @@ import {
   getProxyFactoryDeployment,
   getSafeSingletonDeployment,
 } from "@safe-global/safe-deployments";
-import { REFUJE_BYTECODE } from "./refujeArtifact.ts";
+import { REFUJE_IMPL_BYTECODE, REFUJE_PROXY_CREATION_CODE } from "./refujeArtifact.ts";
 
 /**
  * Deployment support for the Refuje console (master plan §6.2 T-2.3): RefujeProxy
@@ -98,18 +98,23 @@ export function saltFromText(text: string): string {
 
 const REFUJE_PROXY_DEPLOY_ABI = ["constructor(address implementation, address owner)"];
 
-/** CREATE2 address of the salted RefujeProxy deployment (implementation + owner baked in). */
-export function predictRefujeProxyAddress(implementation: string, owner: string, salt: string, deployer: string): string {
+/** CREATE2 address of a salted RefujeProxy deployed BY A FACTORY CONTRACT (the
+ *  script path — EOAs cannot execute CREATE2, so the panel's plain-CREATE
+ *  deployment cannot land here). */
+export function predictRefujeProxyAddress(implementation: string, owner: string, salt: string, factory: string): string {
   const iface = new Interface(REFUJE_PROXY_DEPLOY_ABI);
-  const initCode = REFUJE_BYTECODE + iface.encodeDeploy([implementation, owner]).slice(2);
-  const digest = keccak256(concat(["0xff", deployer, salt, keccak256(initCode)]));
+  const initCode = REFUJE_PROXY_CREATION_CODE + iface.encodeDeploy([implementation, owner]).slice(2);
+  const digest = keccak256(concat(["0xff", factory, salt, keccak256(initCode)]));
   return "0x" + digest.slice(-40);
 }
 
-/** ContractFactory for RefujeProxy(implementation, owner), bound to the connected signer. */
+/** ContractFactory for the real ERC1967Proxy creation code —
+ *  RefujeProxy(implementation, owner), plain CREATE from the connected signer.
+ *  (The earlier version deployed the implementation bytecode with a phantom
+ *  constructor ABI — an unclaimed Refuje, the B-5 footgun.) */
 export function refujeProxyFactory(signerOrProvider: unknown): ContractFactory {
   const iface = new Interface(REFUJE_PROXY_DEPLOY_ABI);
-  return new ContractFactory(iface, REFUJE_BYTECODE, signerOrProvider as never);
+  return new ContractFactory(iface, REFUJE_PROXY_CREATION_CODE, signerOrProvider as never);
 }
 
 /** The Refuje instance behind the proxy. */

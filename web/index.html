@@ -69,8 +69,13 @@
           <button id="create-safe" class="secondary" type="button">Create Safe</button>
           <p class="muted">Deploys a Safe (v1.4.1 canonical singletons) through SafeProxyFactory and sets it as the owner. Private chains and Anvil need a locally-deployed factory via ?safefactory=0x…&safesingleton=0x…&safefallback=0x…</p>
         </details>
-        <label for="deploy-salt">Salt (deterministic proxy address)</label>
-        <input id="deploy-salt" type="text" value="refuje" spellcheck="false" />
+        <label for="deploy-execution-mode">Execution mode</label>
+        <select id="deploy-execution-mode">
+          <option value="wallet" selected>Wallet broadcast (visible)</option>
+          <option value="railgun">RAILGUN private (ephemeral deployer)</option>
+        </select>
+        <p id="deploy-privacy-help" class="muted">Private mode funds a throwaway deployer from the shielded balance — the deploying wallet never appears on-chain. One signature derives the RAILGUN credentials; the broadcaster fee is paid in the chain's wrapped base token.</p>
+        <p class="muted">Deterministic (salted / CREATE2) proxy deploys are script-only — browsers cannot execute CREATE2 without a factory contract.</p>
         <button id="deploy-refuje" type="button">Deploy Refuje instance</button>
       </section>
 
