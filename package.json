@@ -2,14 +2,14 @@
   "name": "@gkgo/refuje",
   "type": "module",
   "scripts": {
+    "build:web": "node ../scripts/generate-web-artifact.mjs && node node_modules/svelte-check/bin/svelte-check --tsconfig web/tsconfig.json && vite build --config web/vite.config.ts",
+    "deploy": "bash scripts/deploy.sh",
+    "dev:web": "node ../scripts/generate-web-artifact.mjs && vite --config web/vite.config.ts",
     "test": "forge build && node --experimental-strip-types --test-concurrency=1 --test test/index.test.ts test/deploy-panel.test.mjs test/railgun-deploy.test.mjs",
     "test:forge": "forge test",
     "test:halmos": "uvx --from halmos halmos --function testSymbolic --contract RefujeSymbolicTest",
     "test:mutants": "bash test/mutants/run.sh",
-    "test:recipes": "node --experimental-strip-types --test test/recipes.test.ts",
-    "dev:web": "forge build && node scripts/generate-web-artifact.mjs && vite --config web/vite.config.ts",
-    "build:web": "forge build && node scripts/generate-web-artifact.mjs && tsc --noEmit -p web/tsconfig.json && vite build --config web/vite.config.ts",
-    "deploy": "bash scripts/deploy.sh"
+    "test:recipes": "node --experimental-strip-types --test test/recipes.test.ts"
   },
   "dependencies": {
     "@safe-global/safe-deployments": "^1.37.65",
