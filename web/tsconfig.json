@@ -20,7 +20,7 @@
   "include": [
     "src/**/*.ts",
     "vite.config.ts",
-    "../../deploy-kit/src/**/*.ts",
-    "../../deploy-kit/src/types/*.d.ts"
+    "../../contract-api/src/**/*.ts",
+    "../../contract-api/src/types/*.d.ts"
   ]
 }
