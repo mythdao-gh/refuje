@@ -12,7 +12,7 @@
     "test:recipes": "node --experimental-strip-types --test test/recipes.test.ts"
   },
   "dependencies": {
-    "@mythdao/contract-api": "github:mythdao-gh/eth-utils#357c22183fdf53f1f52d39427d89539666e652eb&path:/contract-api",
+    "@mythdao/contract-api": "github:mythdao-gh/eth-utils#80df8a2addb3e6a6b78f31fd5e27003dc81c7a22&path:/contract-api",
     "@railgun-community/engine": "^9.9.1",
     "@railgun-community/shared-models": "^8.2.1",
     "@railgun-community/waku-broadcaster-client-web": "^10.0.1",
