@@ -1,5 +1,5 @@
 {
-  "name": "@gkgo/refuje",
+  "name": "@mythdao/refuje",
   "type": "module",
   "scripts": {
     "build:web": "node ./scripts/generate-web-artifact.mjs && node node_modules/svelte-check/bin/svelte-check --tsconfig web/tsconfig.json && vite build --config web/vite.config.ts",
@@ -12,13 +12,24 @@
     "test:recipes": "node --experimental-strip-types --test test/recipes.test.ts"
   },
   "dependencies": {
+    "@mythdao/contract-api": "github:mythdao-gh/eth-utils#62bf7f46730d8123916250e81458468995f516b1&path:/contract-api",
+    "@railgun-community/engine": "^9.9.1",
+    "@railgun-community/shared-models": "^8.2.1",
+    "@railgun-community/waku-broadcaster-client-web": "^10.0.1",
+    "@railgun-community/wallet": "^11.2.0",
     "@safe-global/safe-deployments": "^1.37.65",
     "es-module-lexer": "^3.0.4",
     "ethers": "^6.17.0",
+    "level-js": "^6.1.0",
+    "localforage": "^1.10.0",
     "viem": "^2.57.5"
   },
   "devDependencies": {
-    "typescript": "^7.0.2",
+    "@sveltejs/vite-plugin-svelte": "^7.3.1",
+    "m3-svelte": "^7.2.1",
+    "svelte": "^5.57.2",
+    "svelte-check": "^4.7.6",
+    "typescript": "^5.9.3",
     "vite": "^8.3.4"
   }
 }

@@ -3,11 +3,11 @@ import assert from "node:assert/strict";
 
 /**
  * deployPrivately composition tests (T-2.4): the shared fund → deploy → sweep
- * choreography in @gkgo/deploy-kit/src/railgun.ts, driven by a fake funding
+ * choreography in @mythdao/contract-api/dist/host-railgun.js, driven by a fake funding
  * source and a recording ephemeral deployer. The RAILGUN engine itself is
  * exercised by contract-api's own unit tests and (later) the harness e2e.
  */
-const { deployPrivately } = await import("@gkgo/deploy-kit/src/railgun.ts");
+const { deployPrivately } = await import("@mythdao/contract-api/host-railgun");
 
 /** A FundingSource stand-in that records its calls. */
 function fakeFunding(opts = {}) {

@@ -19,8 +19,6 @@
   },
   "include": [
     "src/**/*.ts",
-    "vite.config.ts",
-    "../../utils/contract-api/src/**/*.ts",
-    "../../utils/contract-api/src/types/*.d.ts"
+    "vite.config.ts"
   ]
 }
